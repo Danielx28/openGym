@@ -54,9 +54,6 @@ export const anthropicSpec = {
     body: b => ({ ...b, stream: true }),
     fold: events => foldMessageStream(events)
   },
-  // After a refused model (#758). Claude Opus 5.5 first: it is the one to use when the default,
-  // Opus 5.6, is refused for want of 30-day data retention. Else the last name the key lists.
-  preferModel: models => (models.includes('claude-opus-5-5') ? 'claude-opus-5-5' : models[models.length - 1]),
   readModels: data => (data.data || []).map(m => m.id)
 };
 

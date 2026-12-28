@@ -459,32 +459,43 @@ test('the swap is one try: a substitute that is refused as well ends the job, na
   assert.match(r.stderr, /^404 the model "claude-old" is not available to this key \(and neither is "claude-older"\)/);
 });
 
-test('Anthropic: Opus 5.6 refused for want of data retention is answered by Opus 5.5, and says why when nothing else can', async () => {
+test('Anthropic: Opus 5.6 refused for want of data retention fails the job and says why, and no other model is asked', async () => {
   // The documented answer to an organisation on zero data retention that asks for a model which
   // needs 30-day retention.
   const NO_RETENTION = { status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'In order to access this model, your organization or workspace must have data retention enabled.' } } };
+  const WHY = 'In order to access this model, your organization or workspace must have data retention enabled. Pick another one in the Coach settings.';
   const at = host => ({ providerOptions: { anthropic: { baseUrl: `https://${host}` } } });
-  const serving = ids => fakeFetch((n, url, init) => init.method === 'GET' ? ok({ data: ids.map(id => ({ id })) })
+  // A key that lists models it could use instead, Opus 5.5 among them: none of them is asked.
+  const f = fakeFetch((n, url, init) => init.method === 'GET' ? ok({ data: ['claude-old', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6'].map(id => ({ id })) })
     : JSON.parse(init.body).model === 'claude-opus-5-6' ? NO_RETENTION
-      : ok({ content: [{ type: 'text', text: ANSWER }], stop_reason: 'end_turn' }));
-  const posted = f => f.calls.filter(c => c.method === 'POST').map(c => c.body.model);
+      : JSON.parse(init.body).model === 'claude-old' ? { status: 404, body: { type: 'error', error: { type: 'not_found_error', message: 'model: claude-old' } } }
+        : ok({ content: [{ type: 'text', text: ANSWER }], stop_reason: 'end_turn' }));
+  const asked = () => f.calls.splice(0).map(c => c.method === 'POST' ? c.body.model : 'GET');
 
-  const f = serving(['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6']);
-  const r = await anthropic.invoke({ cfg: at('zdr1.test'), prompt: 'P', env, fetch: f });
-  assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.model, 'claude-opus-5-5', 'not the Sonnet that sorts last');
-  assert.deepEqual(posted(f), ['claude-opus-5-6', 'claude-opus-5-5']);
-  // Remembered, so the next job does not pay for the same refusal.
-  await anthropic.invoke({ cfg: at('zdr1.test'), prompt: 'P', env, fetch: f });
-  assert.deepEqual(posted(f).slice(2), ['claude-opus-5-5']);
+  // The default, and the same model chosen on purpose: one request, no model list, no swap.
+  for (const model of [undefined, 'claude-opus-5-6']) {
+    const r = await anthropic.invoke({ cfg: at('zdr1.test'), prompt: 'P', env, model, fetch: f });
+    assert.equal(r.code, 1);
+    assert.equal(r.stderr, `400 the model "claude-opus-5-6" is not available to this key: ${WHY}`);
+    assert.equal(r.model, undefined);
+    assert.deepEqual(asked(), ['claude-opus-5-6']);
+    assert.equal(modelSubstitute('anthropic', at('zdr1.test'), 'claude-opus-5-6'), null, 'nothing for a phone to save over the model');
+  }
+  const cls = await attemptOnce({ adapter: anthropic, cfg: at('zdr1.test'), kind: 'review', payload: { plan: { routines: [], week: {} } }, invokeOpts: { env, fetch: f } }, null);
+  assert.equal(cls.errorClass, 'provider');
+  asked();
+  // Another saved model is asked as it is, and answers.
+  const r5 = await anthropic.invoke({ cfg: at('zdr1.test'), prompt: 'P', env, model: 'claude-opus-5-5', fetch: f });
+  assert.equal(r5.code, 0, r5.stderr);
+  assert.deepEqual(asked(), ['claude-opus-5-5']);
 
-  // A key that lists nothing else: the job fails with the model, Anthropic's reason and the fix.
-  const g = serving(['claude-opus-5-6']);
-  const rg = await anthropic.invoke({ cfg: at('zdr2.test'), prompt: 'P', env, fetch: g });
-  assert.equal(rg.code, 1);
-  assert.deepEqual(posted(g), ['claude-opus-5-6']);
-  assert.match(rg.stderr, /^400 the model "claude-opus-5-6" is not available to this key: In order to access this model, your organization or workspace must have data retention enabled\./);
-  assert.match(rg.stderr, /Pick another one in the Coach settings/);
+  // The fallback for a retired model (#758) is as it was: it asks the default in its place. When
+  // that is refused for want of retention the job fails naming both, and the swap is not kept.
+  const ro = await anthropic.invoke({ cfg: at('zdr1.test'), prompt: 'P', env, model: 'claude-old', fetch: f });
+  assert.equal(ro.code, 1);
+  assert.equal(ro.stderr, `400 the model "claude-old" is not available to this key (and neither is "claude-opus-5-6"): ${WHY}`);
+  assert.deepEqual(asked(), ['claude-old', 'GET', 'claude-opus-5-6']);
+  assert.equal(modelSubstitute('anthropic', at('zdr1.test'), 'claude-old'), null);
 });
 
 test('a 400 that names an unknown model (OpenRouter) is a model problem too; other 400s are not (#758)', async () => {

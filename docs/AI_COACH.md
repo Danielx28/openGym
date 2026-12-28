@@ -215,9 +215,10 @@ With the **Anthropic API**, an empty model field means Claude Opus 5.6 (`claude-
 model you chose earlier stays the one that is used. Three things to know about Opus 5.6:
 
 - It needs 30-day data retention at Anthropic. An organisation on zero data retention gets a
-  400 for it unless Anthropic has cleared it for the model. The Coach then asks
-  `claude-opus-5-5` instead when the key lists it, and otherwise the job fails with Anthropic's
-  words on the admin card. Pick `claude-opus-5-5` from the list so no request is refused first.
+  400 for it unless Anthropic has cleared it for the model. The job then fails and the error
+  names the model and gives Anthropic's reason: on the admin card for a server, on the phone
+  with your own key. The Coach does not switch to another model by itself; pick one from the
+  list, for example `claude-opus-5-5`.
 - It always thinks before it answers, and that thinking counts against **Max output tokens**
   (see "When a plan comes back cut off" below).
 - With no effort level sent it works at `medium`, where Opus 5 worked at `high`.

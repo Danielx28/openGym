@@ -130,6 +130,17 @@ describe('the Coach on a phone with its own key', () => {
     expect((await loadCoachDevice()).model).toBe(next)
   })
 
+  it('Opus 5.6 refused for want of data retention fails the job: no other model is asked and the saved one stays', async () => {
+    device.data = { mode: 'byok', provider: 'anthropic', model: 'claude-opus-5-6', baseUrl: null }
+    wire.answer = { status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'In order to access this model, your organization or workspace must have data retention enabled.' } } }
+    await local.localReview(state())
+    const s = await settle()
+    expect(wire.calls.map(c => c.url)).toEqual(['https://api.anthropic.com/v1/messages'])
+    expect(s.lastError.errorClass).toBe('provider')
+    expect(s.lastError.detail).toBe('400 the model "claude-opus-5-6" is not available to this key: In order to access this model, your organization or workspace must have data retention enabled. Pick another one in the Coach settings.')
+    expect((await loadCoachDevice()).model).toBe('claude-opus-5-6')
+  })
+
   it('a gateway that refuses with a 400 that names nothing gets a simpler request, and the phone keeps it (#804)', async () => {
     const GENERIC = 'The request could not be processed. Please check the request parameters.'
     device.data = { mode: 'byok', provider: 'compatible', model: 'gpt-6.1-sol', baseUrl: 'https://gw.test/v1' }

@@ -104,11 +104,14 @@ async function reach(spec, base, path, send, signal) {
 // them (gemini-2.5-pro: "no longer available to new users"), so a default that worked for the
 // person who wrote it 404s for the next one, and a model saved on a phone goes stale the same
 // way. Every provider says it in its own words: 404 with "model" in it, or a 400 that names a
-// model as unknown (OpenRouter: "is not a valid model ID"). Anthropic's 400 for a model that
-// needs 30-day data retention, asked by an organisation without it (Claude Opus 5.6), is one too:
-// "In order to access this model, your organization or workspace must have data retention enabled."
-const MODEL_REFUSED = /\bmodels?\b.*(not found|does not exist|no longer available|not available|not supported|not a valid|invalid|unknown|data retention)|(unknown|invalid|no such|not a valid) model/i;
+// model as unknown (OpenRouter: "is not a valid model ID").
+const MODEL_REFUSED = /\bmodels?\b.*(not found|does not exist|no longer available|not available|not supported|not a valid|invalid|unknown)|(unknown|invalid|no such|not a valid) model/i;
 export const isModelGone = (status, msg) => (status === 404 && /\bmodel/i.test(msg)) || (status === 400 && MODEL_REFUSED.test(msg));
+// Anthropic's 400 for a model that needs 30-day data retention, asked by an organisation without
+// it (Claude Opus 5.6): "In order to access this model, your organization or workspace must have
+// data retention enabled." Not a model that is gone: no other one is asked in its place, so which
+// model answers stays the choice of whoever set it.
+const NO_RETENTION = /\bmodels?\b.*data retention/i;
 // What a substitute must not be: the listing also carries speech, image and embedding models
 // that answer generateContent or chat with something useless for a plan.
 const NOT_TEXT = /embed|tts|audio|image|imagen|veo|lyria|live|transcri|robotics|aqa|banana|omni|computer-use|deep-research|whisper|dall-e|moderation|realtime|guard/i;
@@ -479,6 +482,13 @@ export function httpAdapter(spec) {
         const status = embeddedErrorStatus(res, data);
         if (status) {
           const msg = spec.errorMessage(data) || trim(text, 200);
+          // The job's failure at once, naming the model. Nothing is remembered either: a model
+          // asked in place of a retired one (#758) and refused like this never answered.
+          if (status === 400 && NO_RETENTION.test(msg)) {
+            substitutes.delete(substituteKey(id, base, asked));
+            const tried = chosen !== asked ? ` (and neither is "${chosen}")` : '';
+            return { code: 1, text: '', stderr: `400 the model "${asked}" is not available to this key${tried}: ${shownError(spec, data, 200).replace(/\.$/, '')}. Pick another one in the Coach settings.` };
+          }
           // Some local runtimes report this deterministic decoding limitation as a
           // 502 (including an in-band SSE error), not a 400. Retrying unchanged cannot
           // help; keep the schema and select the model's native non-reasoning rail.
