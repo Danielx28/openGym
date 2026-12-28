@@ -211,6 +211,18 @@ hardware can hold and it appears in the picker on the next refresh; nothing in o
 you to a blessed list. The choice is remembered **per provider**, so trying a cloud model for
 a week and coming back to the local one restores exactly what was set before.
 
+With the **Anthropic API**, an empty model field means Claude Opus 5.6 (`claude-opus-5-6`). A
+model you chose earlier stays the one that is used. Three things to know about Opus 5.6:
+
+- It needs 30-day data retention at Anthropic. An organisation on zero data retention gets a
+  400 for it unless Anthropic has cleared it for the model. The job then fails and the error
+  names the model and gives Anthropic's reason: on the admin card for a server, on the phone
+  with your own key. The Coach does not switch to another model by itself; pick one from the
+  list, for example `claude-opus-5-5`.
+- It always thinks before it answers, and that thinking counts against **Max output tokens**
+  (see "When a plan comes back cut off" below).
+- With no effort level sent it works at `medium`, where Opus 5 worked at `high`.
+
 #### Performance on a small box
 
 The Coach's rules ride as a byte-identical system prompt, so a llama.cpp/Ollama endpoint can
@@ -292,7 +304,14 @@ job: `low`, `medium`, `high`, `xhigh` or `max`, the Agent SDK's `effort` levels.
 is sent and the model's own default applies; a value that is not one of those levels is ignored
 the same way. A model that does not support the chosen level is downgraded by the runtime. Higher
 levels take longer and spend more of the account, so on a slow model raise
-`COACH_JOB_TIMEOUT_MS` with it. Restart with `docker compose up -d`.
+`COACH_JOB_TIMEOUT_MS` with it. Restart with `docker compose up -d`. Claude Opus 5.6 runs at
+`medium` when nothing is set, the same level Opus 5.5 ran at.
+
+**Model.** Left empty, the model is the runtime's own default, which comes with the Agent SDK
+in the image: Claude Opus 5.6 with an API key on Agent SDK 0.3.358, the version pinned here
+(0.3.302 before it picked Opus 5.5 and did not know Opus 5.6). Rebuild the `coach` image after
+updating to get it. A model typed into the field stays the one that is used, and Opus 5.6 needs
+30-day data retention at Anthropic, as described under "Picking and changing models".
 
 **4. Use it** — as above.
 
