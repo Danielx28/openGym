@@ -857,6 +857,31 @@ test('Anthropic: the Messages stream is folded back into one message, citations 
   assert.match(r3.stderr, /Overloaded/);
 });
 
+test('Anthropic: Claude Opus 5.6 is the default, a saved model is sent as it is, and an answer that opens with thinking is read by block type', async () => {
+  assert.equal(HTTP_PROVIDERS.anthropic.defaultModel, 'claude-opus-5-6');
+  // Thinking is always on there, so the answer starts with a thinking block whose text is empty.
+  const ev = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const sse = ev('message_start', { type: 'message_start', message: { id: 'm1', role: 'assistant', content: [] } })
+    + ev('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } })
+    + ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '' } })
+    + ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } })
+    + ev('content_block_stop', { type: 'content_block_stop', index: 0 })
+    + ev('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } })
+    + ev('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: ANSWER } })
+    + ev('content_block_stop', { type: 'content_block_stop', index: 1 })
+    + ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' } });
+  const bodies = [];
+  const f = async (url, init) => { bodies.push(JSON.parse(init.body)); return { ok: true, status: 200, text: async () => sse }; };
+  const r = await anthropic.invoke({ cfg: {}, prompt: 'P', env, fetch: f });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.text, ANSWER);
+  assert.equal(bodies[0].model, 'claude-opus-5-6');
+  // Nothing it answers with a 400: no thinking switch, sampling setting, forced tool or schema.
+  for (const k of ['thinking', 'temperature', 'top_p', 'top_k', 'tool_choice', 'output_config', 'output_format']) assert.ok(!(k in bodies[0]), k);
+  await anthropic.invoke({ cfg: {}, prompt: 'P', env, model: 'claude-opus-5', fetch: f });
+  assert.equal(bodies[1].model, 'claude-opus-5');
+});
+
 test('Gemini: streamGenerateContent events are joined, thoughts left out, grounding kept (#1035)', async () => {
   const d = o => `data: ${JSON.stringify(o)}\r\n\r\n`;
   const sse = d({ candidates: [{ content: { parts: [{ text: 'thinking about it', thought: true }] } }] })
