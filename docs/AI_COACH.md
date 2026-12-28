@@ -215,8 +215,9 @@ With the **Anthropic API**, an empty model field means Claude Opus 5.6 (`claude-
 model you chose earlier stays the one that is used. Three things to know about Opus 5.6:
 
 - It needs 30-day data retention at Anthropic. An organisation on zero data retention gets a
-  400 for it unless Anthropic has cleared it for the model; pick `claude-opus-5-5` from the
-  list instead.
+  400 for it unless Anthropic has cleared it for the model. The Coach then asks
+  `claude-opus-5-5` instead when the key lists it, and otherwise the job fails with Anthropic's
+  words on the admin card. Pick `claude-opus-5-5` from the list so no request is refused first.
 - It always thinks before it answers, and that thinking counts against **Max output tokens**
   (see "When a plan comes back cut off" below).
 - With no effort level sent it works at `medium`, where Opus 5 worked at `high`.
@@ -302,9 +303,8 @@ job: `low`, `medium`, `high`, `xhigh` or `max`, the Agent SDK's `effort` levels.
 is sent and the model's own default applies; a value that is not one of those levels is ignored
 the same way. A model that does not support the chosen level is downgraded by the runtime. Higher
 levels take longer and spend more of the account, so on a slow model raise
-`COACH_JOB_TIMEOUT_MS` with it. Restart with `docker compose up -d`. For Claude Opus 5.6 that
-default is `medium`, one step below Opus 5's `high`; set `COACH_EFFORT=high` for the earlier
-depth.
+`COACH_JOB_TIMEOUT_MS` with it. Restart with `docker compose up -d`. Claude Opus 5.6 runs at
+`medium` when nothing is set, the same level Opus 5.5 ran at.
 
 **Model.** Left empty, the model is the runtime's own default, which comes with the Agent SDK
 in the image: Claude Opus 5.6 with an API key on Agent SDK 0.3.358, the version pinned here

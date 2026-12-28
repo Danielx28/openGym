@@ -104,8 +104,10 @@ async function reach(spec, base, path, send, signal) {
 // them (gemini-2.5-pro: "no longer available to new users"), so a default that worked for the
 // person who wrote it 404s for the next one, and a model saved on a phone goes stale the same
 // way. Every provider says it in its own words: 404 with "model" in it, or a 400 that names a
-// model as unknown (OpenRouter: "is not a valid model ID").
-const MODEL_REFUSED = /\bmodels?\b.*(not found|does not exist|no longer available|not available|not supported|not a valid|invalid|unknown)|(unknown|invalid|no such|not a valid) model/i;
+// model as unknown (OpenRouter: "is not a valid model ID"). Anthropic's 400 for a model that
+// needs 30-day data retention, asked by an organisation without it (Claude Opus 5.6), is one too:
+// "In order to access this model, your organization or workspace must have data retention enabled."
+const MODEL_REFUSED = /\bmodels?\b.*(not found|does not exist|no longer available|not available|not supported|not a valid|invalid|unknown|data retention)|(unknown|invalid|no such|not a valid) model/i;
 export const isModelGone = (status, msg) => (status === 404 && /\bmodel/i.test(msg)) || (status === 400 && MODEL_REFUSED.test(msg));
 // What a substitute must not be: the listing also carries speech, image and embedding models
 // that answer generateContent or chat with something useless for a plan.

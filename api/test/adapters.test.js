@@ -13,6 +13,7 @@ const { adapterFor, default: ADAPTERS } = await import('../coach/adapters/index.
 const { LOCKDOWN, effortFrom, EFFORTS } = await import('../coach/adapters/claude.js');
 const { argvFor } = await import('../coach/adapters/codex.js');
 const cfg = await import('../coach/config.js');
+const { classifyFailure } = await import('../coach/core/failure.js');
 
 test('every provider the config offers has an adapter, and vice versa', () => {
   assert.deepEqual(Object.keys(ADAPTERS).sort(), Object.keys(cfg.PROVIDERS).sort());
@@ -54,6 +55,37 @@ test('an image built without the AI runtime reports it rather than crashing', as
   assert.equal(typeof r.ok, 'boolean');
   if (r.ok) assert.match(r.version, /Claude Agent SDK/);
   else assert.match(r.error, /not installed/);
+});
+
+test('Claude: a refusal is reported as a refusal, and an error result in its own words, not as a missing runtime', async () => {
+  // What the runtime does after a refusal or a reply cut off at the output limit (seen on Agent
+  // SDK 0.3.302 and 0.3.358 against a local stand-in for the API): one result with subtype
+  // "success", is_error set and its own words in `result`, and then query() throws.
+  const ending = result => async function* () {
+    yield { type: 'system', subtype: 'init' };
+    if (result) yield { type: 'result', ...result };
+    if (!result || result.is_error) throw new Error(`Claude Code returned an error result: ${result ? result.result : 'spawn ENOENT'}`);
+  };
+  const ask = result => adapterFor('claude').invoke({ prompt: 'P', jobDir: '/tmp', env: {}, timeoutMs: 5000, query: ending(result) });
+  const classOf = r => (r.spawnError ? 'missing' : classifyFailure({ text: r.stderr }));
+
+  const refused = await ask({ subtype: 'success', is_error: true, stop_reason: 'refusal', result: "API Error: Opus 4.8's safeguards flagged this message.\n\nDetails: `[cyber]`" });
+  assert.equal(refused.code, 1);
+  assert.equal(refused.spawnError, false);
+  assert.match(refused.stderr, /^the model declined this request: API Error: Opus 4\.8's safeguards flagged this message/);
+  assert.equal(classOf(refused), 'provider');
+
+  const cut = await ask({ subtype: 'success', is_error: true, stop_reason: 'stop_sequence', result: "API Error: Claude's response exceeded the 128000 output token maximum." });
+  assert.equal(cut.spawnError, false);
+  assert.match(cut.stderr, /^API Error: Claude's response exceeded the 128000 output token maximum/);
+  assert.equal(classOf(cut), 'provider');
+  // The error text was never the answer.
+  assert.equal(refused.text + cut.text, '');
+
+  // An answer is still an answer, and a runtime that never produced a result is still missing.
+  const fine = await ask({ subtype: 'success', is_error: false, stop_reason: 'end_turn', result: '{"a":1}' });
+  assert.deepEqual([fine.code, fine.text], [0, '{"a":1}']);
+  assert.equal(classOf(await ask(null)), 'missing');
 });
 
 test('the fixture provider needs no credential and the Claude one names both it accepts', () => {

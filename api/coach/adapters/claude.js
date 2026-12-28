@@ -103,9 +103,11 @@ export default {
     return { ok: true, version: v ? `Claude Agent SDK ${v}` : 'Claude Agent SDK' };
   },
 
-  async invoke({ prompt, jobDir, env, model, timeoutMs }) {
-    const m = await sdk();
-    if (!m) return { code: -1, text: '', stderr: `${PKG} is not installed`, timedOut: false, spawnError: true };
+  /* `query` is the SDK's own unless a test hands one in: a refusal cannot be had from the real
+     runtime without an account. */
+  async invoke({ prompt, jobDir, env, model, timeoutMs, query }) {
+    const run = query || (await sdk())?.query;
+    if (!run) return { code: -1, text: '', stderr: `${PKG} is not installed`, timedOut: false, spawnError: true };
 
     let text = '', stderr = '', failure = '', timedOut = false;
     const effort = effortFrom();
@@ -113,7 +115,7 @@ export default {
     const timer = setTimeout(() => { timedOut = true; abortController.abort(); }, timeoutMs);
 
     try {
-      for await (const message of m.query({
+      for await (const message of run({
         prompt,
         options: {
           ...LOCKDOWN,
@@ -131,13 +133,22 @@ export default {
         }
       })) {
         if (message.type !== 'result') continue;
-        if (message.subtype === 'success') text = message.result;
+        if (message.subtype === 'success' && !message.is_error) text = message.result;
+        // A refusal, a reply cut off at the output limit and a refused key also arrive as
+        // "success", with `is_error` set and the runtime's own words in `result`; query() throws
+        // right after. Those words are the reason, and the model did answer: nothing is missing.
+        else if (message.subtype === 'success') {
+          const said = String(message.result || '').trim();
+          failure = message.stop_reason === 'refusal' ? `the model declined this request${said ? ': ' + said : ''}`
+            : said || 'the Agent SDK reported an error';
+        }
         // A non-success result carries its reason in `subtype` (error_during_execution,
         // error_max_turns, …) and `stop_reason`. There is no error list on it — do not invent one.
         else failure = `the Agent SDK stopped: ${message.subtype}${message.stop_reason ? ` (${message.stop_reason})` : ''}`;
       }
     } catch (e) {
       if (timedOut) return { code: -1, text: '', stderr: 'the Agent SDK timed out', timedOut: true, spawnError: false };
+      if (failure) return { code: 1, text: '', stderr: failure, timedOut: false, spawnError: false };
       return { code: -1, text: '', stderr: stderr || (e instanceof Error ? e.message : String(e)), timedOut: false, spawnError: true };
     } finally {
       clearTimeout(timer);

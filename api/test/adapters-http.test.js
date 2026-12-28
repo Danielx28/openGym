@@ -459,6 +459,34 @@ test('the swap is one try: a substitute that is refused as well ends the job, na
   assert.match(r.stderr, /^404 the model "claude-old" is not available to this key \(and neither is "claude-older"\)/);
 });
 
+test('Anthropic: Opus 5.6 refused for want of data retention is answered by Opus 5.5, and says why when nothing else can', async () => {
+  // The documented answer to an organisation on zero data retention that asks for a model which
+  // needs 30-day retention.
+  const NO_RETENTION = { status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'In order to access this model, your organization or workspace must have data retention enabled.' } } };
+  const at = host => ({ providerOptions: { anthropic: { baseUrl: `https://${host}` } } });
+  const serving = ids => fakeFetch((n, url, init) => init.method === 'GET' ? ok({ data: ids.map(id => ({ id })) })
+    : JSON.parse(init.body).model === 'claude-opus-5-6' ? NO_RETENTION
+      : ok({ content: [{ type: 'text', text: ANSWER }], stop_reason: 'end_turn' }));
+  const posted = f => f.calls.filter(c => c.method === 'POST').map(c => c.body.model);
+
+  const f = serving(['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6']);
+  const r = await anthropic.invoke({ cfg: at('zdr1.test'), prompt: 'P', env, fetch: f });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.model, 'claude-opus-5-5', 'not the Sonnet that sorts last');
+  assert.deepEqual(posted(f), ['claude-opus-5-6', 'claude-opus-5-5']);
+  // Remembered, so the next job does not pay for the same refusal.
+  await anthropic.invoke({ cfg: at('zdr1.test'), prompt: 'P', env, fetch: f });
+  assert.deepEqual(posted(f).slice(2), ['claude-opus-5-5']);
+
+  // A key that lists nothing else: the job fails with the model, Anthropic's reason and the fix.
+  const g = serving(['claude-opus-5-6']);
+  const rg = await anthropic.invoke({ cfg: at('zdr2.test'), prompt: 'P', env, fetch: g });
+  assert.equal(rg.code, 1);
+  assert.deepEqual(posted(g), ['claude-opus-5-6']);
+  assert.match(rg.stderr, /^400 the model "claude-opus-5-6" is not available to this key: In order to access this model, your organization or workspace must have data retention enabled\./);
+  assert.match(rg.stderr, /Pick another one in the Coach settings/);
+});
+
 test('a 400 that names an unknown model (OpenRouter) is a model problem too; other 400s are not (#758)', async () => {
   const cfg = { provider: 'compatible', providerOptions: { compatible: { baseUrl: 'https://openrouter.test/api/v1' } } };
   const f = fakeFetch((n, url, init) => init.method === 'GET' ? ok({ data: [{ id: 'anthropic/claude-x' }, { id: 'google/gemini-3.8-flash' }, { id: 'openai/gpt-x' }] })
